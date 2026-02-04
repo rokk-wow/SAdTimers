@@ -11,7 +11,7 @@ local LIBSTUB_MAJOR, LIBSTUB_MINOR = "LibStub", 2
 local LibStub = _G[LIBSTUB_MAJOR]
 
 -- SAdCore Version
-local SADCORE_MAJOR, SADCORE_MINOR = "SAdCore-1", 21
+local SADCORE_MAJOR, SADCORE_MINOR = "SAdCore-1", 24
 
 if not LibStub or LibStub.minor < LIBSTUB_MINOR then
     LibStub = LibStub or {
@@ -408,7 +408,6 @@ do -- Initialize
         self.LibSerialize = LibStub("LibSerialize")
         self.LibCompress = LibStub("LibCompress")
 
-        self:_CreateSlashCommand()
         self:_InitializeSettingsPanel()
 
         self:_InitializeCombatQueue()
@@ -495,6 +494,44 @@ end
 
 do -- Registration functions
 
+        function addon:AddSettingsPanel(panelKey, panelConfig)
+        panelKey, panelConfig = callHook(self, "BeforeAddSettingsPanel", panelKey, panelConfig)
+
+        if panelKey == "main" then
+            assert(panelConfig.controls, "Main panel must have a 'controls' table.")
+            
+            self.sadCore.panels = self.sadCore.panels or {}
+            self.sadCore.panels.main = self.sadCore.panels.main or {}
+            self.sadCore.panels.main.controls = panelConfig.controls
+            
+            local returnValue = true
+            callHook(self, "AfterAddSettingsPanel", returnValue)
+            return returnValue
+        end
+
+        assert(not self.sadCore.panels[panelKey], string.format("Panel '%s' already exists. Each panel key must be unique.", panelKey))
+
+        self.sadCore.panels = self.sadCore.panels or {}
+        self.sadCore.panelOrder = self.sadCore.panelOrder or {}
+        self.sadCore.panels[panelKey] = panelConfig
+        
+        local alreadyTracked = false
+        for _, key in ipairs(self.sadCore.panelOrder) do
+            if key == panelKey then
+                alreadyTracked = true
+                break
+            end
+        end
+        
+        if not alreadyTracked then
+            table.insert(self.sadCore.panelOrder, panelKey)
+        end
+
+        local returnValue = true
+        callHook(self, "AfterAddSettingsPanel", returnValue)
+        return returnValue
+    end
+
     function addon:RegisterEvent(eventName, callback)
         local addonInstance = self
         eventName, callback = callHook(self, "BeforeRegisterEvent", eventName, callback)
@@ -534,64 +571,28 @@ do -- Registration functions
     function addon:RegisterSlashCommand(command, callback)
         command, callback = callHook(self, "BeforeRegisterSlashCommand", command, callback)
 
-        self.slashCommands = self.slashCommands or {}
-        self.slashCommands[command:lower()] = callback
+        local commandName = command:upper()
+        local commandString = "/" .. command:lower()
+        self:_CreateSlashCommand(commandName, commandString, callback)
 
         local returnValue = true
         callHook(self, "AfterRegisterSlashCommand", returnValue)
         return returnValue
     end
 
-    function addon:AddSettingsPanel(panelKey, panelConfig)
-        panelKey, panelConfig = callHook(self, "BeforeAddSettingsPanel", panelKey, panelConfig)
-
-        assert(panelKey ~= "main", "Cannot use AddSettingsPanel for 'main' panel. Use self.sadCore.panels.main = {...} instead.")
-        assert(not self.sadCore.panels[panelKey], string.format("Panel '%s' already exists. Each panel key must be unique.", panelKey))
-
-        self.sadCore.panels = self.sadCore.panels or {}
-        self.sadCore.panelOrder = self.sadCore.panelOrder or {}
-        self.sadCore.panels[panelKey] = panelConfig
-        
-        local alreadyTracked = false
-        for _, key in ipairs(self.sadCore.panelOrder) do
-            if key == panelKey then
-                alreadyTracked = true
-                break
-            end
-        end
-        
-        if not alreadyTracked then
-            table.insert(self.sadCore.panelOrder, panelKey)
-        end
-
-        local returnValue = true
-        callHook(self, "AfterAddSettingsPanel", returnValue)
-        return returnValue
-    end
-
-    function addon:_CreateSlashCommand()
+    function addon:_CreateSlashCommand(commandName, commandString, callback)
         local addonInstance = self
-        callHook(self, "BeforeCreateSlashCommand")
+        callHook(self, "BeforeCreateSlashCommand", commandName, commandString, callback)
 
-        self.slashCommands = self.slashCommands or {}
-
-        local slashCommandName = self.addonName:upper()
-        _G["SLASH_" .. slashCommandName .. "1"] = "/" .. self.addonName:lower()
-        SlashCmdList[slashCommandName] = function(message)
-            local command, rest = message:match("^(%S*)%s*(.-)$")
-            command = command and command:lower() or ""
-
-            if command ~= "" and addonInstance.slashCommands[command] then
-                local params = {}
-                if rest and rest ~= "" then
-                    for param in rest:gmatch("%S+") do
-                        table.insert(params, param)
-                    end
+        _G["SLASH_" .. commandName .. "1"] = commandString
+        SlashCmdList[commandName] = function(message)
+            local params = {}
+            if message and message ~= "" then
+                for param in message:gmatch("%S+") do
+                    table.insert(params, param)
                 end
-                addonInstance.slashCommands[command](addonInstance, unpack(params))
-            else
-                addonInstance:OpenSettings()
             end
+            callback(addonInstance, unpack(params))
         end
 
         local returnValue = true
@@ -660,7 +661,6 @@ do -- Settings Panels
     function addon:_ConfigureMainSettings()
         callHook(self, "BeforeConfigureMainSettings")
 
-        local headerControls = {}
         local footerControls = {{
             type = "header",
             name = "core_debuggingHeader"
@@ -726,12 +726,8 @@ do -- Settings Panels
         }}
 
         local main = {}
-        main.title = (self.sadCore.panels.main and self.sadCore.panels.main.title) or self.addonName
+        main.title = self.addonName
         main.controls = {}
-
-        for _, control in ipairs(headerControls) do
-            table.insert(main.controls, control)
-        end
 
         if self.sadCore.panels.main and self.sadCore.panels.main.controls then
             for _, control in ipairs(self.sadCore.panels.main.controls) do
@@ -2383,9 +2379,12 @@ do -- Combat Queue System
             return false
         end
 
-        local results = table.pack(pcall(func, ...))
-        local success = table.remove(results, 1)
-        results.n = results.n - 1
+        if not self.secretTestFrame then
+            self.secretTestFrame = CreateFrame("EditBox")
+            self.secretTestFrame:Hide()
+        end
+
+        local success, ret1, ret2, ret3, ret4, ret5, ret6, ret7, ret8, ret9, ret10, ret11, ret12, ret13, ret14, ret15, ret16, ret17, ret18, ret19, ret20 = pcall(func, ...)
 
         if not success then
             callHook(self, "AfterSecureCall", nil)
@@ -2396,20 +2395,40 @@ do -- Combat Queue System
             if value == nil then
                 return nil
             end
-            
-            if issecretvalue and issecretvalue(value) then
-                return nil
-            end
-            
-            return value
+
+            local isSafe = pcall(function()
+                local str = tostring(value)
+                self.secretTestFrame:SetText(str)
+            end)
+
+            self.secretTestFrame:ClearFocus()
+
+            return isSafe and value or false
         end
 
-        for i = 1, results.n do
-            results[i] = makeSafe(results[i])
-        end
+        local safeRet1 = makeSafe(ret1)
+        local safeRet2 = makeSafe(ret2)
+        local safeRet3 = makeSafe(ret3)
+        local safeRet4 = makeSafe(ret4)
+        local safeRet5 = makeSafe(ret5)
+        local safeRet6 = makeSafe(ret6)
+        local safeRet7 = makeSafe(ret7)
+        local safeRet8 = makeSafe(ret8)
+        local safeRet9 = makeSafe(ret9)
+        local safeRet10 = makeSafe(ret10)
+        local safeRet11 = makeSafe(ret11)
+        local safeRet12 = makeSafe(ret12)
+        local safeRet13 = makeSafe(ret13)
+        local safeRet14 = makeSafe(ret14)
+        local safeRet15 = makeSafe(ret15)
+        local safeRet16 = makeSafe(ret16)
+        local safeRet17 = makeSafe(ret17)
+        local safeRet18 = makeSafe(ret18)
+        local safeRet19 = makeSafe(ret19)
+        local safeRet20 = makeSafe(ret20)
 
-        callHook(self, "AfterSecureCall", table.unpack(results, 1, results.n))
-        return table.unpack(results, 1, results.n)
+        callHook(self, "AfterSecureCall", safeRet1, safeRet2, safeRet3, safeRet4, safeRet5, safeRet6, safeRet7, safeRet8, safeRet9, safeRet10, safeRet11, safeRet12, safeRet13, safeRet14, safeRet15, safeRet16, safeRet17, safeRet18, safeRet19, safeRet20)
+        return safeRet1, safeRet2, safeRet3, safeRet4, safeRet5, safeRet6, safeRet7, safeRet8, safeRet9, safeRet10, safeRet11, safeRet12, safeRet13, safeRet14, safeRet15, safeRet16, safeRet17, safeRet18, safeRet19, safeRet20
     end
 
     function addon:_ProcessCombatQueue()

@@ -5,138 +5,168 @@ local addon = SAdCore:GetAddon(addonName)
 addon.sadCore.savedVarsGlobalName = "SAdTimers_Settings_Global"
 addon.sadCore.savedVarsPerCharName = "SAdTimers_Settings_Char"
 addon.sadCore.compartmentFuncName = "SAdTimers_Compartment_Func"
+addon.activeTimers = {}
 
 function addon:Initialize()
     self.author = "Rôkk-Wyrmrest Accord"
 
-    self:AddSettingsPanel("main", {
+    self:AddSettingsPanel("options", {
+        title = "optionsTitle",
         controls = {
             {
-                type = "getFrame",
-                name = "mainButton",
-                onClick = self.GetFrame
+                type = "header",
+                name = "instructionsHeader"
             },
+            {
+                type = "description",
+                name = "instructionsText"
+            },
+            {
+                type = "divider"
+            },
+            {
+                type = "header",
+                name = "appearanceHeader"
+            },
+            {
+                type = "colorPicker",
+                name = "fontColor",
+                default = "#FFBB00FF"
+            },
+            {
+                type = "colorPicker",
+                name = "colorUnder5",
+                default = "#FFFF00FF"
+            },
+            {
+                type = "colorPicker",
+                name = "colorUnder3",
+                default = "#FF0000FF"
+            },
+            {
+                type = "dropdown",
+                name = "decimalMode",
+                default = "under2",
+                options = {
+                    {value = "whole", label = "decimalWhole"},
+                    {value = "always", label = "decimalAlways"},
+                    {value = "under2", label = "decimalUnder2"}
+                }
+            },
+            {
+                type = "colorPicker",
+                name = "backgroundColor",
+                default = "#000000D9"
+            }
         }
     })
+
+    -- Register slash commands for creating timers
+    self:RegisterSlashCommand("buttontimer", self.HandleTimerCommand)
+    self:RegisterSlashCommand("bt", self.HandleTimerCommand)
 end
 
--- addon.sadCore.releaseNotes = {
---     version = "1.1",
---     notes = {
---         "v1_1_chat_bubbles"
---     }
--- }
-
-function addon:GetFrame()
-    if self.framePickerActive then
-        self:StopFramePicker()
-        self:Info("Frame picker disabled.")
-    else
-        self:StartFramePicker()
-        self:Info("Frame picker enabled. Hover over and click any frame to see its name.")
-    end
-end
-
-function addon:StartFramePicker()
-    self.framePickerActive = true
-    
-    if not self.framePickerFrame then
-        self.framePickerFrame = CreateFrame("Frame", "SAdTimers_FramePickerFrame", UIParent)
-        self.framePickerFrame:SetAllPoints()
-        self.framePickerFrame:SetFrameStrata("TOOLTIP")
-        self.framePickerFrame:EnableMouse(true)
-        
-        local highlight = self.framePickerFrame:CreateTexture(nil, "OVERLAY")
-        highlight:SetColorTexture(0, 1, 0, 0.3)
-        self.framePickerFrame.highlight = highlight
-        
-        local tooltip = CreateFrame("Frame", nil, self.framePickerFrame, "BackdropTemplate")
-        tooltip:SetSize(300, 60)
-        tooltip:SetBackdrop({
-            bgFile = "Interface/Tooltips/UI-Tooltip-Background",
-            edgeFile = "Interface/Tooltips/UI-Tooltip-Border",
-            tile = true, tileSize = 16, edgeSize = 16,
-            insets = { left = 4, right = 4, top = 4, bottom = 4 }
-        })
-        tooltip:SetBackdropColor(0, 0, 0, 0.9)
-        tooltip:Hide()
-        
-        local text = tooltip:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        text:SetPoint("CENTER")
-        text:SetJustifyH("LEFT")
-        text:SetWordWrap(true)
-        text:SetWidth(280)
-        tooltip.text = text
-        
-        self.framePickerFrame.tooltip = tooltip
-        
-        self.framePickerFrame:SetScript("OnUpdate", function(frame)
-            local mouseFocus = GetMouseFocus()
-            if mouseFocus and mouseFocus ~= frame then
-                local frameName = mouseFocus:GetName() or "Anonymous Frame"
-                
-                highlight:ClearAllPoints()
-                highlight:SetAllPoints(mouseFocus)
-                highlight:Show()
-                
-                tooltip.text:SetText("Frame: " .. frameName)
-                tooltip:ClearAllPoints()
-                tooltip:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 100)
-                tooltip:Show()
-            else
-                highlight:Hide()
-                tooltip:Hide()
-            end
-        end)
-        
-        self.framePickerFrame:SetScript("OnMouseDown", function(frame, button)
-            if button == "LeftButton" then
-                local mouseFocus = GetMouseFocus()
-                if mouseFocus and mouseFocus ~= frame then
-                    local frameName = mouseFocus:GetName() or "Anonymous Frame"
-                    print("Selected Frame: " .. frameName)
-                    addon:Info("Selected Frame: " .. frameName)
-                    addon:StopFramePicker()
-                end
-            elseif button == "RightButton" then
-                addon:StopFramePicker()
-                addon:Info("Frame picker cancelled.")
-            end
-        end)
-    end
-    
-    self.framePickerFrame:Show()
-end
-
-function addon:StopFramePicker()
-    self.framePickerActive = false
-    if self.framePickerFrame then
-        self.framePickerFrame:Hide()
-        self.framePickerFrame.highlight:Hide()
-        self.framePickerFrame.tooltip:Hide()
-    end
-end
-
-function addon:CreateTimerCommand(seconds, frameName)
-    if not seconds or not frameName then
-        self:Info("Usage: /sadui timer <seconds> <frameName>")
-        self:Info("Example: /sadui timer 20 MultiBarBottomLeftButton11")
+function addon:OnActionButtonHover(...)
+    if not self.framePickerActive then
         return
     end
     
-    seconds = tonumber(seconds)
+    local mouseFoci = GetMouseFoci and GetMouseFoci() or {}
+    if mouseFoci and #mouseFoci > 0 then
+        local targetFrame = mouseFoci[1]
+        local frameName = targetFrame:GetName() or nil
+    end
+end
+
+-- Handle slash commands to create timers on action buttons
+function addon:HandleTimerCommand(duration, ...)
+    if not duration then
+        self:Info("Usage: /buttontimer <seconds> <spell name>")
+        self:Info("Example: /buttontimer 20 Renewing Mist")
+        return
+    end
+    
+    local seconds = tonumber(duration)
     if not seconds or seconds <= 0 then
         self:Info("Invalid duration. Please specify a positive number of seconds.")
         return
     end
     
+    local spellName = strjoin(" ", ...)
+    if not spellName or spellName == "" then
+        self:Info("Please specify a spell name.")
+        self:Info("Example: /buttontimer 20 Renewing Mist")
+        return
+    end
+    
+    local frameName = self:FindButtonBySpellName(spellName)
+    if not frameName then
+        self:Info("Could not find '" .. spellName .. "' on any action button.")
+        return
+    end
+    
+    self:CreateTimerCommand(frameName, seconds)
+end
+
+function addon:FindButtonBySpellName(spellName)
+    local targetTexture = C_Spell.GetSpellTexture(spellName)
+    
+    if not targetTexture then
+        return nil
+    end
+    
+    local buttonPrefixes = {
+        "ActionButton",
+        "MultiBarBottomLeftButton",
+        "MultiBarBottomRightButton", 
+        "MultiBarRightButton",
+        "MultiBarLeftButton",
+        "MultiBar5Button",
+        "MultiBar6Button",
+        "MultiBar7Button"
+    }
+    
+    for _, prefix in ipairs(buttonPrefixes) do
+        for buttonNum = 1, 12 do
+            local frameName = prefix .. buttonNum
+            local button = _G[frameName]
+            
+            if button and button.action then
+                local actionTexture = GetActionTexture(button.action)
+                
+                if actionTexture == targetTexture then
+                    return frameName
+                end
+            end
+        end
+    end
+    
+    return nil
+end
+
+function addon:CreateTimerCommand(frameName, seconds)
     local targetFrame = _G[frameName]
     if not targetFrame then
-        self:Info("Frame '" .. frameName .. "' not found.")
         return
     end
     
     self:CreateOrResetTimer(targetFrame, seconds, frameName)
+end
+
+function addon:UpdateTimerText(text, duration)
+    local decimalMode = self:GetValue("options", "decimalMode") or "under2"
+    
+    if decimalMode == "whole" then
+        text:SetText(string.format("%.0f", duration))
+    elseif decimalMode == "always" then
+        text:SetText(string.format("%.1f", duration))
+    else -- under2
+        if duration <= 2 then
+            text:SetText(string.format("%.1f", duration))
+        else
+            text:SetText(string.format("%.0f", duration))
+        end
+    end
 end
 
 function addon:CreateOrResetTimer(targetFrame, duration, frameName)
@@ -144,11 +174,7 @@ function addon:CreateOrResetTimer(targetFrame, duration, frameName)
     
     if timerFrame then
         timerFrame.remainingTime = duration
-        if duration <= 2 then
-            timerFrame.text:SetText(string.format("%.1f", duration))
-        else
-            timerFrame.text:SetText(string.format("%.0f", duration))
-        end
+        self:UpdateTimerText(timerFrame.text, duration)
         
         if timerFrame.ticker then
             timerFrame.ticker:Cancel()
@@ -164,32 +190,33 @@ end
 
 function addon:CreateTimerFrame(targetFrame, duration)
     local timerFrame = CreateFrame("Frame", nil, targetFrame)
-    timerFrame:SetSize(targetFrame:GetWidth(), targetFrame:GetHeight())
-    timerFrame:SetPoint("CENTER", targetFrame, "CENTER", 0, 0)
+    timerFrame:SetAllPoints(targetFrame)
     timerFrame:SetFrameStrata("HIGH")
     timerFrame:SetFrameLevel(targetFrame:GetFrameLevel() + 10)
     
-    local bg = timerFrame:CreateTexture(nil, "BACKGROUND")
+    local bg = timerFrame:CreateTexture(nil, "OVERLAY")
     bg:SetAllPoints(timerFrame)
-    bg:SetColorTexture(0, 0, 0, 0.85)
+    
+    local bgColor = self:GetValue("options", "backgroundColor") or "#000000D9"
+    local r, g, b, a = self:HexToRGB(bgColor)
+    bg:SetColorTexture(r, g, b, a)
     timerFrame.bg = bg
     
     local text = timerFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
     text:SetPoint("CENTER", timerFrame, "CENTER", 0, 0)
-    text:SetTextColor(1.0, 0.733, 0.0, 1)
-    if duration <= 2 then
-        text:SetText(string.format("%.1f", duration))
-    else
-        text:SetText(string.format("%.0f", duration))
-    end
     
-    local selectedFont = self:GetValue("options", "font") or "Interface/AddOns/SAdUI/Media/Fonts/FiraMonoMedium.ttf"
-    text:SetFont(selectedFont, 24, "OUTLINE")
+    local fontColor = self:GetValue("options", "fontColor") or "#FFBB00FF"
+    local fr, fg, fb, fa = self:HexToRGB(fontColor)
+    text:SetTextColor(fr, fg, fb, fa)
+    
+    self:UpdateTimerText(text, duration)
+    text:SetFont("Fonts\\FRIZQT__.TTF", 24, "OUTLINE")
     
     timerFrame.text = text
     timerFrame.remainingTime = duration
-    
     timerFrame.ticker = self:StartTimerTicker(timerFrame)
+    
+    timerFrame:Show()
     
     return timerFrame
 end
@@ -200,7 +227,9 @@ function addon:StartTimerTicker(timerFrame)
         
         if timerFrame.remainingTime <= 0 then
             timerFrame.text:SetText("0")
-            timerFrame.text:SetTextColor(1, 0, 0, 1)
+            local colorUnder3 = addon:GetValue("options", "colorUnder3") or "#FF0000FF"
+            local r, g, b, a = addon:HexToRGB(colorUnder3)
+            timerFrame.text:SetTextColor(r, g, b, a)
             
             if timerFrame.ticker then
                 timerFrame.ticker:Cancel()
@@ -214,18 +243,20 @@ function addon:StartTimerTicker(timerFrame)
                 end
             end)
         else
-            if timerFrame.remainingTime <= 2 then
-                timerFrame.text:SetText(string.format("%.1f", timerFrame.remainingTime))
-            else
-                timerFrame.text:SetText(string.format("%.0f", timerFrame.remainingTime))
-            end
+            addon:UpdateTimerText(timerFrame.text, timerFrame.remainingTime)
             
             if timerFrame.remainingTime <= 3 then
-                timerFrame.text:SetTextColor(1, 0, 0, 1)
+                local colorUnder3 = addon:GetValue("options", "colorUnder3") or "#FF0000FF"
+                local r, g, b, a = addon:HexToRGB(colorUnder3)
+                timerFrame.text:SetTextColor(r, g, b, a)
             elseif timerFrame.remainingTime <= 6 then
-                timerFrame.text:SetTextColor(1, 1, 0, 1)
+                local colorUnder5 = addon:GetValue("options", "colorUnder5") or "#FFFF00FF"
+                local r, g, b, a = addon:HexToRGB(colorUnder5)
+                timerFrame.text:SetTextColor(r, g, b, a)
             else
-                timerFrame.text:SetTextColor(1.0, 0.733, 0.0, 1)
+                local fontColor = addon:GetValue("options", "fontColor") or "#FFBB00FF"
+                local r, g, b, a = addon:HexToRGB(fontColor)
+                timerFrame.text:SetTextColor(r, g, b, a)
             end
         end
     end)
