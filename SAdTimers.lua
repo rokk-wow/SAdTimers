@@ -61,7 +61,6 @@ function addon:Initialize()
         }
     })
 
-    -- Register slash commands for creating timers
     self:RegisterSlashCommand("buttontimer", self.HandleTimerCommand)
     self:RegisterSlashCommand("bt", self.HandleTimerCommand)
 end
@@ -78,7 +77,6 @@ function addon:OnActionButtonHover(...)
     end
 end
 
--- Handle slash commands to create timers on action buttons
 function addon:HandleTimerCommand(duration, ...)
     if not duration then
         self:Info("Usage: /buttontimer <seconds> <spell name>")
@@ -160,7 +158,7 @@ function addon:UpdateTimerText(text, duration)
         text:SetText(string.format("%.0f", duration))
     elseif decimalMode == "always" then
         text:SetText(string.format("%.1f", duration))
-    else -- under2
+    else
         if duration <= 2 then
             text:SetText(string.format("%.1f", duration))
         else
